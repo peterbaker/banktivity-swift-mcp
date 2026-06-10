@@ -5,7 +5,7 @@ import BanktivityLib
 import MCP
 
 /// Register account-related MCP tools
-func registerAccountTools(registry: ToolRegistry, accounts: AccountRepository, tags: TagRepository) {
+func registerAccountTools(registry: ToolRegistry, accounts: AccountRepository, tags: TagRepository, writeGuard: WriteGuard) {
     // list_accounts
     registry.register(
         name: "list_accounts",
@@ -91,6 +91,61 @@ func registerAccountTools(registry: ToolRegistry, accounts: AccountRepository, t
     ) { _ in
         let netWorth = try accounts.getNetWorth()
         return try ToolHelpers.jsonResponse(netWorth)
+    }
+
+    // update_account
+    registry.register(
+        name: "update_account",
+        description: "Update mutable metadata on a bank or investment account: name, account type/class, or hidden flag. Cannot modify income/expense categories.",
+        inputSchema: ToolHelpers.schema(properties: [
+            "account_id": ToolHelpers.property(type: "number", description: "Account ID"),
+            "account_name": ToolHelpers.property(type: "string", description: "Account name (alternative to account_id)"),
+            "name": ToolHelpers.property(type: "string", description: "New account name"),
+            "type": ToolHelpers.property(type: "string", description: "New account type: real-estate, cash, checking, savings, fsa-hsa, money-market, investment, retirement, education, student-loan, loan, credit-card"),
+            "account_class": ToolHelpers.property(type: "number", description: "Raw accountClass integer (alternative to type)"),
+            "hidden": ToolHelpers.property(type: "boolean", description: "Whether to hide the account"),
+        ])
+    ) { arguments in
+        if let msg = await writeGuard.guardWriteAccess() {
+            return ToolHelpers.errorResponse(msg)
+        }
+        let accountId = try resolveAccountId(accounts: accounts, arguments: arguments)
+
+        let newName = ToolHelpers.getString(arguments, key: "name")
+        let hidden: Bool? = arguments?["hidden"].flatMap { v in
+            if case .bool(let b) = v { return b }
+            return nil
+        }
+
+        var newAccountClass: Int? = ToolHelpers.getInt(arguments, key: "account_class")
+        if newAccountClass == nil, let typeName = ToolHelpers.getString(arguments, key: "type") {
+            let typeMap: [String: Int] = [
+                "real-estate": AccountClass.realEstate,
+                "cash": AccountClass.cash,
+                "checking": AccountClass.checking,
+                "savings": AccountClass.savings,
+                "fsa-hsa": AccountClass.fsaHsa,
+                "money-market": AccountClass.moneyMarket,
+                "investment": AccountClass.investment,
+                "retirement": AccountClass.retirement,
+                "education": AccountClass.education,
+                "student-loan": AccountClass.studentLoan,
+                "loan": AccountClass.loan,
+                "credit-card": AccountClass.creditCard,
+            ]
+            guard let cls = typeMap[typeName] else {
+                return ToolHelpers.errorResponse("Unknown type '\(typeName)'. Valid: \(typeMap.keys.sorted().joined(separator: ", "))")
+            }
+            newAccountClass = cls
+        }
+
+        let result = try accounts.update(
+            accountId: accountId,
+            name: newName,
+            accountClass: newAccountClass,
+            hidden: hidden
+        )
+        return try ToolHelpers.jsonResponse(result)
     }
 
     // get_summary

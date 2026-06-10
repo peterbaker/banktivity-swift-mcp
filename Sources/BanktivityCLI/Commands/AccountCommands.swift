@@ -7,7 +7,7 @@ import Foundation
 struct Accounts: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         abstract: "Account operations",
-        subcommands: [List.self, Balance.self, NetWorth.self, Spending.self, Income.self, Summary.self, Create.self]
+        subcommands: [List.self, Balance.self, NetWorth.self, Spending.self, Income.self, Summary.self, Create.self, Update.self]
     )
 
     struct List: AsyncParsableCommand {
@@ -171,6 +171,74 @@ struct Accounts: AsyncParsableCommand {
                 accountClass: accountClass,
                 currencyCode: currencyCode,
                 hidden: hidden
+            )
+            try outputJSON(result, format: parent.format)
+        }
+    }
+
+    struct Update: AsyncParsableCommand {
+        static let configuration = CommandConfiguration(abstract: "Update account metadata (name, type, hidden)")
+
+        @OptionGroup var parent: GlobalOptions
+
+        @Option(name: .long, help: "Account ID")
+        var accountId: Int?
+
+        @Option(name: .long, help: "Account name (alternative to --account-id)")
+        var accountName: String?
+
+        @Option(name: .long, help: "New account name")
+        var name: String?
+
+        @Option(name: .long, help: "New account type: real-estate, cash, checking, savings, fsa-hsa, money-market, investment, retirement, education, student-loan, loan, credit-card")
+        var type: String?
+
+        @Flag(name: .long, help: "Hide the account")
+        var hidden = false
+
+        @Flag(name: .long, help: "Unhide the account")
+        var noHidden = false
+
+        func run() async throws {
+            let path = try BanktivityCLI.resolveVaultPath(vault: parent.vault)
+            let container = try BanktivityCLI.createContainer(vaultPath: path)
+            let writeGuard = BanktivityCLI.createWriteGuard(vaultPath: path)
+            try await guardWrite(writeGuard)
+
+            let accounts = AccountRepository(container: container)
+
+            let resolvedId = try accounts.resolveAccountId(id: accountId, name: accountName)
+
+            let typeMap: [String: Int] = [
+                "real-estate": AccountClass.realEstate,
+                "cash": AccountClass.cash,
+                "checking": AccountClass.checking,
+                "savings": AccountClass.savings,
+                "fsa-hsa": AccountClass.fsaHsa,
+                "money-market": AccountClass.moneyMarket,
+                "investment": AccountClass.investment,
+                "retirement": AccountClass.retirement,
+                "education": AccountClass.education,
+                "student-loan": AccountClass.studentLoan,
+                "loan": AccountClass.loan,
+                "credit-card": AccountClass.creditCard,
+            ]
+
+            var newAccountClass: Int?
+            if let typeName = type {
+                guard let cls = typeMap[typeName] else {
+                    throw ValidationError("Unknown account type '\(typeName)'. Valid types: \(typeMap.keys.sorted().joined(separator: ", "))")
+                }
+                newAccountClass = cls
+            }
+
+            let newHidden: Bool? = hidden ? true : (noHidden ? false : nil)
+
+            let result = try accounts.update(
+                accountId: resolvedId,
+                name: name,
+                accountClass: newAccountClass,
+                hidden: newHidden
             )
             try outputJSON(result, format: parent.format)
         }

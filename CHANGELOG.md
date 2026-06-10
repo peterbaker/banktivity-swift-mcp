@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.18.0
+
+- Add `update_account` MCP tool and `accounts update` CLI command to patch account metadata (name, accountClass, hidden) on existing bank/investment accounts. Updatable fields are intentionally minimal: name, type/accountClass, hidden. Category accounts (income/expense) are rejected with an error.
+- Motivation: Gemini 401k was created with accountClass 2003 (Education) and needs to be retyped to 2001 (Retirement) without opening the Banktivity UI.
+
 ## v0.17.0
 
 - Fix account balance and net worth computation to include security-trade cash carried on SecurityLineItems (`pAmount`) alongside regular line item amounts (`pTransactionAmount`). Investment accounts with imported trades were previously misstated by exactly their net trade cash (the plain line item amount is 0 for trades).
