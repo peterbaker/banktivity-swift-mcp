@@ -39,10 +39,12 @@ public enum AccountClass {
     public static let cash = 1000
     public static let checking = 1001
     public static let savings = 1002
+    public static let fsaHsa = 1005
     public static let moneyMarket = 1006
     public static let investment = 2000
     public static let retirement = 2001
     public static let education = 2003
+    public static let studentLoan = 4000
     public static let loan = 4001
     public static let creditCard = 5001
     public static let income = 6000
@@ -55,6 +57,7 @@ public let assetClasses: Set<Int> = [
     AccountClass.cash,
     AccountClass.checking,
     AccountClass.savings,
+    AccountClass.fsaHsa,
     AccountClass.moneyMarket,
     AccountClass.investment,
     AccountClass.retirement,
@@ -63,6 +66,7 @@ public let assetClasses: Set<Int> = [
 
 /// Liability account classes (negative net worth)
 public let liabilityClasses: Set<Int> = [
+    AccountClass.studentLoan,
     AccountClass.loan,
     AccountClass.creditCard,
 ]
@@ -73,10 +77,12 @@ public let accountClassNames: [Int: String] = [
     AccountClass.cash: "Cash",
     AccountClass.checking: "Checking",
     AccountClass.savings: "Savings",
+    AccountClass.fsaHsa: "FSA/HSA",
     AccountClass.moneyMarket: "Money Market",
     AccountClass.investment: "Investment",
     AccountClass.retirement: "Retirement",
     AccountClass.education: "Education",
+    AccountClass.studentLoan: "Student Loan",
     AccountClass.loan: "Loan",
     AccountClass.creditCard: "Credit Card",
     AccountClass.income: "Income",

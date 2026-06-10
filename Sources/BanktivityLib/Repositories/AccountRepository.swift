@@ -47,11 +47,17 @@ public final class AccountRepository: BaseRepository, @unchecked Sendable {
         }
     }
 
-    /// Get account balance using an aggregate fetch (SUM of line item amounts)
+    /// Get account balance using an aggregate fetch (SUM of line item amounts).
+    /// Security trades carry their cash effect on the related SecurityLineItem's
+    /// pAmount (the plain LineItem amount is 0 for trades), so both sums are needed.
     public func getBalance(accountId: Int) throws -> Double {
         try performRead { [self] ctx in
             guard let account = try fetchByPK(entityName: "Account", pk: accountId, in: ctx) else { return 0 }
-            return try self.sumLineItemAmounts(predicate: NSPredicate(format: "pAccount == %@", account), in: ctx)
+            let lineItemTotal = try self.sumLineItemAmounts(
+                predicate: NSPredicate(format: "pAccount == %@", account), in: ctx)
+            let tradeCashTotal = try self.sumSecurityLineItemCash(
+                predicate: NSPredicate(format: "pLineItem.pAccount == %@", account), in: ctx)
+            return lineItemTotal + tradeCashTotal
         }
     }
 
@@ -256,13 +262,44 @@ public final class AccountRepository: BaseRepository, @unchecked Sendable {
         return try ctx.count(for: request)
     }
 
-    /// Sum line item amounts for accounts with the given account classes
+    /// Sum line item amounts for accounts with the given account classes,
+    /// including security-trade cash carried on SecurityLineItems
     private func sumByAccountClasses(_ classes: [Int], in ctx: NSManagedObjectContext) throws -> Double {
         let predicates = classes.map { cls in
             NSPredicate(format: "pAccount.pAccountClass == %d", cls)
         }
         let compound = NSCompoundPredicate(orPredicateWithSubpredicates: predicates)
-        return try sumLineItemAmounts(predicate: compound, in: ctx)
+        let lineItemTotal = try sumLineItemAmounts(predicate: compound, in: ctx)
+
+        let sliPredicates = classes.map { cls in
+            NSPredicate(format: "pLineItem.pAccount.pAccountClass == %d", cls)
+        }
+        let sliCompound = NSCompoundPredicate(orPredicateWithSubpredicates: sliPredicates)
+        let tradeCashTotal = try sumSecurityLineItemCash(predicate: sliCompound, in: ctx)
+
+        return lineItemTotal + tradeCashTotal
+    }
+
+    /// Sum pAmount (cash effect) for SecurityLineItems matching a predicate
+    private func sumSecurityLineItemCash(predicate: NSPredicate, in ctx: NSManagedObjectContext) throws -> Double {
+        let request = NSFetchRequest<NSDictionary>(entityName: "SecurityLineItem")
+        request.predicate = predicate
+        request.resultType = .dictionaryResultType
+
+        let sumExpr = NSExpression(forFunction: "sum:", arguments: [
+            NSExpression(forKeyPath: "pAmount")
+        ])
+        let desc = NSExpressionDescription()
+        desc.name = "total"
+        desc.expression = sumExpr
+        desc.expressionResultType = .decimalAttributeType
+        request.propertiesToFetch = [desc]
+
+        let results = try ctx.fetch(request)
+        if let result = results.first, let total = result["total"] as? NSDecimalNumber {
+            return total.doubleValue
+        }
+        return 0.0
     }
 
     // MARK: - DTO Mapping

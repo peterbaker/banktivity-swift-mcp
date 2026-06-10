@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.17.0
+
+- Fix account balance and net worth computation to include security-trade cash carried on SecurityLineItems (`pAmount`) alongside regular line item amounts (`pTransactionAmount`). Investment accounts with imported trades were previously misstated by exactly their net trade cash (the plain line item amount is 0 for trades).
+- Document `get_net_worth` semantics: cash basis, security holdings are not marked to market.
+- Include account class 1005 (FSA/HSA) in net-worth assets and class 4000 (student loan) in liabilities; both were previously omitted from `get_net_worth` entirely (the source of the unexplained gap between assets and the sum of account balances).
+
 ## v0.13.0
 
 - Fix deletion sync: set `pSyncedState = 3` with current timestamp to signal deletion to CloudKit, instead of clearing blob and nulling modification date (which Banktivity ignored)

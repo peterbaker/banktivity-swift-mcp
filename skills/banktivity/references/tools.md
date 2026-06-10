@@ -105,7 +105,7 @@ Find transactions without any category assigned.
 ```
 
 ### get_net_worth
-Calculate current net worth (assets minus liabilities).
+Calculate current net worth (assets minus liabilities) on a cash basis, including security-trade cash. Does not mark security holdings to market; use `get_security_holdings` for position values.
 
 ```json
 {

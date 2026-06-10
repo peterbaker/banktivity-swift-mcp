@@ -86,7 +86,7 @@ func registerAccountTools(registry: ToolRegistry, accounts: AccountRepository, t
     // get_net_worth
     registry.register(
         name: "get_net_worth",
-        description: "Calculate current net worth (assets minus liabilities)",
+        description: "Calculate current net worth (assets minus liabilities) on a cash basis, including security-trade cash. Does NOT mark security holdings to market; use get_security_holdings for position values.",
         inputSchema: ToolHelpers.schema(properties: [:])
     ) { _ in
         let netWorth = try accounts.getNetWorth()
