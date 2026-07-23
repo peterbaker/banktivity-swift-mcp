@@ -36,13 +36,16 @@ func registerAccountTools(registry: ToolRegistry, accounts: AccountRepository, t
     ) { arguments in
         let accountId = try resolveAccountId(accounts: accounts, arguments: arguments)
 
-        let balance = try accounts.getBalance(accountId: accountId)
+        let breakdown = try accounts.getBalanceBreakdown(accountId: accountId)
+        let balance = breakdown.cash + breakdown.holdingsValue
         let account = try accounts.get(accountId: accountId)
 
         return ToolHelpers.jsonResponse([
             "accountId": accountId,
             "accountName": account?.name ?? "Unknown",
             "balance": balance,
+            "cashBalance": breakdown.cash,
+            "holdingsValue": breakdown.holdingsValue,
             "formattedBalance": ToolHelpers.formatCurrency(balance, currency: account?.currency ?? "EUR"),
         ] as [String: Any])
     }

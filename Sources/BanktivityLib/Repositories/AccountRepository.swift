@@ -47,17 +47,30 @@ public final class AccountRepository: BaseRepository, @unchecked Sendable {
         }
     }
 
-    /// Get account balance using an aggregate fetch (SUM of line item amounts).
-    /// Security trades carry their cash effect on the related SecurityLineItem's
-    /// pAmount (the plain LineItem amount is 0 for trades), so both sums are needed.
+    /// Get account balance: register cash (SUM of plain LineItem amounts) plus the
+    /// market value of any security holdings in the account.
+    ///
+    /// Cash lives on the plain LineItem — the register view, which is what the
+    /// Banktivity desktop displays. SecurityLineItem.pAmount is the trade's cash
+    /// detail (drives cost basis) and must NOT be added on top of the line items:
+    /// doing so double-counts wherever the register lines carry the trade cash
+    /// (the repaired/native convention). See the 2026-07-23 Elevated Investments
+    /// register repair for the history of this bug.
     public func getBalance(accountId: Int) throws -> Double {
+        let breakdown = try getBalanceBreakdown(accountId: accountId)
+        return breakdown.cash + breakdown.holdingsValue
+    }
+
+    /// Cash / holdings-market-value breakdown for an account.
+    public func getBalanceBreakdown(accountId: Int) throws -> (cash: Double, holdingsValue: Double) {
         try performRead { [self] ctx in
-            guard let account = try fetchByPK(entityName: "Account", pk: accountId, in: ctx) else { return 0 }
-            let lineItemTotal = try self.sumLineItemAmounts(
+            guard let account = try fetchByPK(entityName: "Account", pk: accountId, in: ctx) else { return (0, 0) }
+            let cash = try self.sumLineItemAmounts(
                 predicate: NSPredicate(format: "pAccount == %@", account), in: ctx)
-            let tradeCashTotal = try self.sumSecurityLineItemCash(
-                predicate: NSPredicate(format: "pLineItem.pAccount == %@", account), in: ctx)
-            return lineItemTotal + tradeCashTotal
+            let holdings = try self.sumHoldingsMarketValue(
+                sliPredicate: NSPredicate(format: "pLineItem.pAccount == %@ AND pShares != nil", account),
+                in: ctx)
+            return (cash, holdings)
         }
     }
 
@@ -305,8 +318,9 @@ public final class AccountRepository: BaseRepository, @unchecked Sendable {
         return try ctx.count(for: request)
     }
 
-    /// Sum line item amounts for accounts with the given account classes,
-    /// including security-trade cash carried on SecurityLineItems
+    /// Sum register cash (plain LineItem amounts) plus holdings market value for
+    /// accounts with the given account classes. SecurityLineItem cash is trade
+    /// detail, not additional cash — see getBalance.
     private func sumByAccountClasses(_ classes: [Int], in ctx: NSManagedObjectContext) throws -> Double {
         let predicates = classes.map { cls in
             NSPredicate(format: "pAccount.pAccountClass == %d", cls)
@@ -315,12 +329,47 @@ public final class AccountRepository: BaseRepository, @unchecked Sendable {
         let lineItemTotal = try sumLineItemAmounts(predicate: compound, in: ctx)
 
         let sliPredicates = classes.map { cls in
-            NSPredicate(format: "pLineItem.pAccount.pAccountClass == %d", cls)
+            NSPredicate(format: "pLineItem.pAccount.pAccountClass == %d AND pShares != nil", cls)
         }
         let sliCompound = NSCompoundPredicate(orPredicateWithSubpredicates: sliPredicates)
-        let tradeCashTotal = try sumSecurityLineItemCash(predicate: sliCompound, in: ctx)
+        let holdingsTotal = try sumHoldingsMarketValue(sliPredicate: sliCompound, in: ctx)
 
-        return lineItemTotal + tradeCashTotal
+        return lineItemTotal + holdingsTotal
+    }
+
+    /// Market value of security positions whose SecurityLineItems match the
+    /// predicate: accumulates net shares per security, then multiplies by the
+    /// latest close price. Securities with no price history contribute 0.
+    private func sumHoldingsMarketValue(
+        sliPredicate: NSPredicate, in ctx: NSManagedObjectContext
+    ) throws -> Double {
+        let request = NSFetchRequest<NSManagedObject>(entityName: "SecurityLineItem")
+        request.predicate = sliPredicate
+        let items = try ctx.fetch(request)
+
+        var sharesBySecurity: [String: Double] = [:]  // pUniqueID -> net shares
+        for sli in items {
+            guard let security = Self.relatedObject(sli, "pSecurity") else { continue }
+            let uniqueId = Self.stringValue(security, "pUniqueID")
+            guard !uniqueId.isEmpty else { continue }
+            sharesBySecurity[uniqueId, default: 0] += Self.doubleValue(sli, "pShares")
+        }
+
+        var total = 0.0
+        for (uniqueId, shares) in sharesBySecurity {
+            guard abs(shares) > 0.0001 else { continue }
+            let piRequest = NSFetchRequest<NSManagedObject>(entityName: "SecurityPriceItem")
+            piRequest.predicate = NSPredicate(format: "pSecurityID == %@", uniqueId)
+            piRequest.fetchLimit = 1
+            guard let priceItem = try ctx.fetch(piRequest).first else { continue }
+            let priceRequest = NSFetchRequest<NSManagedObject>(entityName: "SecurityPrice")
+            priceRequest.predicate = NSPredicate(format: "pSecurityPriceItem == %@", priceItem)
+            priceRequest.sortDescriptors = [NSSortDescriptor(key: "pDate", ascending: false)]
+            priceRequest.fetchLimit = 1
+            guard let latest = try ctx.fetch(priceRequest).first else { continue }
+            total += shares * Self.doubleValue(latest, "pClosePrice")
+        }
+        return total
     }
 
     /// Sum pAmount (cash effect) for SecurityLineItems matching a predicate
