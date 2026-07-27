@@ -65,8 +65,7 @@ public final class AccountRepository: BaseRepository, @unchecked Sendable {
     public func getBalanceBreakdown(accountId: Int) throws -> (cash: Double, holdingsValue: Double) {
         try performRead { [self] ctx in
             guard let account = try fetchByPK(entityName: "Account", pk: accountId, in: ctx) else { return (0, 0) }
-            let cash = try self.sumLineItemAmounts(
-                predicate: NSPredicate(format: "pAccount == %@", account), in: ctx)
+            let cash = try self.latestRunningBalance(account: account, in: ctx)
             let holdings = try self.sumHoldingsMarketValue(
                 sliPredicate: NSPredicate(format: "pLineItem.pAccount == %@ AND pShares != nil", account),
                 in: ctx)
@@ -318,15 +317,63 @@ public final class AccountRepository: BaseRepository, @unchecked Sendable {
         return try ctx.count(for: request)
     }
 
-    /// Sum register cash (plain LineItem amounts) plus holdings market value for
-    /// accounts with the given account classes. SecurityLineItem cash is trade
-    /// detail, not additional cash — see getBalance.
+    /// Banktivity's own register cash balance for an account: the `pRunningBalance`
+    /// of its most recent line item.
+    ///
+    /// This must NOT be computed by summing `pTransactionAmount`. A security trade
+    /// in the native convention leaves the register line at zero and carries its
+    /// cash on `SecurityLineItem.pAmount`, so such a sum silently drops every buy
+    /// cost and sell proceed while still counting plain cash transfers in and out —
+    /// leaving any account funded by trade proceeds off by the net of all trade
+    /// cash. Registers rewritten to carry trade cash on the line item itself (the
+    /// "repaired" convention) break the mirror-image way if that cash is added back.
+    /// `pRunningBalance` is maintained by Banktivity and matches what the app shows
+    /// under either convention.
+    ///
+    /// The most recent line item is selected by `pTransaction.pDate` then `pCreationTime`.
+    /// `pIntraDaySortIndex` is deliberately not used as a tiebreaker — it is unreliable on
+    /// back-dated imports and same-date multi-entry transactions (matching the choice in
+    /// upstream PR #27). Including it changed no account balance in a 45-account vault.
+    ///
+    /// KNOWN LIMITATION: the write paths in this library set `pRunningBalance` to 0
+    /// on newly created line items and never recompute the rows after them (see
+    /// TransactionRepository.createTransaction, SecurityRepository.createShareAdjustment,
+    /// CategorizationRepository). A transaction written through this library therefore
+    /// reads back as cash 0 for its account until Banktivity itself reopens the vault
+    /// and recalculates. Reads are correct for any app-maintained register; fixing this
+    /// properly means recomputing the account's running balances on write.
+    private func latestRunningBalance(
+        _ accountPredicate: NSPredicate, in ctx: NSManagedObjectContext
+    ) throws -> Double {
+        let request = NSFetchRequest<NSManagedObject>(entityName: "LineItem")
+        request.predicate = accountPredicate
+        request.sortDescriptors = [
+            NSSortDescriptor(key: "pTransaction.pDate", ascending: false),
+            NSSortDescriptor(key: "pCreationTime", ascending: false)
+        ]
+        request.fetchLimit = 1
+        guard let latest = try ctx.fetch(request).first else { return 0.0 }
+        return Self.doubleValue(latest, "pRunningBalance")
+    }
+
+    private func latestRunningBalance(
+        account: NSManagedObject, in ctx: NSManagedObjectContext
+    ) throws -> Double {
+        try latestRunningBalance(NSPredicate(format: "pAccount == %@", account), in: ctx)
+    }
+
+    /// Register cash plus holdings market value for accounts with the given classes.
+    /// Cash is summed per account from each register's running balance — see
+    /// `latestRunningBalance` for why it cannot be one aggregate sum.
     private func sumByAccountClasses(_ classes: [Int], in ctx: NSManagedObjectContext) throws -> Double {
-        let predicates = classes.map { cls in
-            NSPredicate(format: "pAccount.pAccountClass == %d", cls)
+        let accountRequest = NSFetchRequest<NSManagedObject>(entityName: "Account")
+        accountRequest.predicate = NSCompoundPredicate(orPredicateWithSubpredicates: classes.map { cls in
+            NSPredicate(format: "pAccountClass == %d", cls)
+        })
+        var lineItemTotal = 0.0
+        for account in try ctx.fetch(accountRequest) {
+            lineItemTotal += try latestRunningBalance(account: account, in: ctx)
         }
-        let compound = NSCompoundPredicate(orPredicateWithSubpredicates: predicates)
-        let lineItemTotal = try sumLineItemAmounts(predicate: compound, in: ctx)
 
         let sliPredicates = classes.map { cls in
             NSPredicate(format: "pLineItem.pAccount.pAccountClass == %d AND pShares != nil", cls)
