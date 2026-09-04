@@ -76,10 +76,26 @@ await server.withMethodHandler(CallTool.self) { params in
 
 // MARK: - Start Server
 
-FileHandle.standardError.write(
-    "Banktivity MCP server starting on stdio\n".data(using: .utf8)!
-)
-
-let transport = StdioTransport()
-try await server.start(transport: transport)
-await server.waitUntilCompleted()
+// BANKTIVITY_HTTP_PORT selects the long-lived loopback HTTP mode (see
+// HTTPServer.swift for why it exists). Unset = classic stdio, unchanged.
+if let portText = ProcessInfo.processInfo.environment["BANKTIVITY_HTTP_PORT"] {
+    guard let port = UInt16(portText), port > 0 else {
+        FileHandle.standardError.write(
+            "Error: BANKTIVITY_HTTP_PORT must be a port number, got '\(portText)'\n".data(using: .utf8)!
+        )
+        exit(1)
+    }
+    let path = ProcessInfo.processInfo.environment["BANKTIVITY_HTTP_PATH"] ?? "/mcp"
+    let transport = makeLoopbackTransport()
+    try await server.start(transport: transport)
+    let http = try LoopbackHTTPServer(port: port, path: path, transport: transport)
+    http.start()
+    await server.waitUntilCompleted()
+} else {
+    FileHandle.standardError.write(
+        "Banktivity MCP server starting on stdio\n".data(using: .utf8)!
+    )
+    let transport = StdioTransport()
+    try await server.start(transport: transport)
+    await server.waitUntilCompleted()
+}
